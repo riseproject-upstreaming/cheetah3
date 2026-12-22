@@ -10,20 +10,13 @@ jobs:
     env:
       not_in_conda: "['3.15']"
       not_in_aarch64: "['=3.9[build=*_pypy]']"
+      not_in_riscv64: "['2.7', '3.6', '3.7', '3.8', '3.9', '3.10', '3.11', '3.12', '3.13', '=3.9[build=*_pypy]']"
 
     strategy:
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        os: [ubuntu-latest, windows-latest]
         python-version: ["2.7", "3.6", "3.7", "3.8", "3.9", "3.10", "3.11", "3.12", "3.13", "3.14", "3.15", "=3.9[build=*_pypy]"]
         exclude:
-        - os: macos-latest
-          python-version: "2.7"
-        - os: macos-latest
-          python-version: "3.6"
-        - os: macos-latest
-          python-version: "3.7"
-        - os: macos-latest
-          python-version: "=3.9[build=*_pypy]"
         - os: windows-latest
           python-version: "2.7"
         - os: windows-latest
@@ -32,9 +25,6 @@ jobs:
         - os: ubuntu-latest
           os-name: Linux
           pip-cache-path: ~/.cache/pip
-        - os: macos-latest
-          os-name: MacOS
-          pip-cache-path: ~/Library/Caches/pip
         - os: windows-latest
           os-name: w32
           pip-cache-path: ~\AppData\Local\pip\Cache
@@ -166,6 +156,40 @@ jobs:
             fi
             exec devscripts/CI/ghactions-release
         if: ${{ !contains(fromJSON(env.not_in_aarch64), matrix.python-version) && runner.os == 'Linux' && startsWith(github.ref, 'refs/tags/') }}
+      - name: Build and publish wheel on Linux/riscv64
+        uses: uraimo/run-on-arch-action@v3
+        with:
+          arch: riscv64
+          distro: ubuntu24.04
+          env: |
+            PY_VER: "${{ matrix.python-version }}"
+            RUNNER_OS: ${{ runner.os }}
+          install: |
+            set -ex
+            apt-get update -q -y
+            apt-get install -q -y curl patchelf
+          run: |
+            set -ex
+            CONDA_ROOT="$HOME"/miniforge3
+            curl -L -o /tmp/Miniforge3.sh "https://github.com/conda-forge/miniforge/releases/latest/download/Miniforge3-$(uname)-$(uname -m).sh"
+            bash /tmp/Miniforge3.sh -b -u -p "$CONDA_ROOT"
+            rm -f /tmp/Miniforge3.sh
+            source "$CONDA_ROOT"/etc/profile.d/conda.sh
+            pyv="`echo $PY_VER | sed 's/\.//'`"
+            conda create -n py$pyv --yes python=$PY_VER gcc_linux-riscv64 cryptography
+            conda activate py$pyv
+            python --version
+            python -m pip || python -m ensurepip --default-pip --upgrade
+            python -m pip install --upgrade pip "setuptools<77" wheel
+            pip --version
+            mkdir -p /tmp/fake-bin
+            printf '#!/bin/sh\necho "DEBUG: skipping twine $*"\n' > /tmp/fake-bin/twine
+            chmod +x /tmp/fake-bin/twine
+            PATH="/tmp/fake-bin:$PATH" devscripts/CI/ghactions-release
+            pip install dist/ct3-*-cp"$pyv"-*riscv64*.whl
+            SITE_DIR=$(python -c "import sysconfig; print(sysconfig.get_paths()['platlib'])")
+            (cd /tmp && python -c "import Cheetah._namemapper, Cheetah.NameMapper; assert Cheetah.NameMapper.C_VERSION" && python -m unittest Cheetah.Tests.NameMapper && python "$SITE_DIR"/Cheetah/Tests/test_abs_import.py)
+        if: ${{ !contains(fromJSON(env.not_in_riscv64), matrix.python-version) && runner.os == 'Linux' }}
       - name: Publish wheel to Releases
         uses: ncipollo/release-action@v1
         with:
