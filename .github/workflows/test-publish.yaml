@@ -184,8 +184,14 @@ jobs:
             python -m pip || python -m ensurepip --default-pip --upgrade
             python -m pip install --upgrade pip "setuptools<77" wheel
             pip --version
-            exec devscripts/CI/ghactions-release
-        if: ${{ !contains(fromJSON(env.not_in_riscv64), matrix.python-version) && runner.os == 'Linux' && startsWith(github.ref, 'refs/tags/') }}
+            mkdir -p /tmp/fake-bin
+            printf '#!/bin/sh\necho "DEBUG: skipping twine $*"\n' > /tmp/fake-bin/twine
+            chmod +x /tmp/fake-bin/twine
+            PATH="/tmp/fake-bin:$PATH" devscripts/CI/ghactions-release
+            pip install dist/ct3-*-cp"$pyv"-*riscv64*.whl
+            SITE_DIR=$(python -c "import sysconfig; print(sysconfig.get_paths()['platlib'])")
+            (cd /tmp && python -c "import Cheetah._namemapper, Cheetah.NameMapper; assert Cheetah.NameMapper.C_VERSION" && python -m unittest Cheetah.Tests.NameMapper && python "$SITE_DIR"/Cheetah/Tests/test_abs_import.py)
+        if: ${{ !contains(fromJSON(env.not_in_riscv64), matrix.python-version) && runner.os == 'Linux' }}
       - name: Publish wheel to Releases
         uses: ncipollo/release-action@v1
         with:
